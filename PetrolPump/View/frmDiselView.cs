@@ -206,12 +206,15 @@ namespace ZaibPetroleumService.View
             string itemF = "";
             string modelF = "";
             string inOutF = "";
+            string amtF = "";
+            try { RefreshDailyVipAmountFilterItems(); } catch { }
             try { locF = GetDailyVipLocFilter(); } catch { }
             try { itemF = GetDailyVipItemFilter(); } catch { }
             try { modelF = GetDailyVipModelFilter(); } catch { }
             try { inOutF = GetDailyVipInOutFilter(); } catch { }
+            try { amtF = GetDailyVipAmountFilter(); } catch { }
 
-            Task.Run(() => FetchPetrolData(searchText, startDate, endDate, locF, itemF, modelF, inOutF))
+            Task.Run(() => FetchPetrolData(searchText, startDate, endDate, locF, itemF, modelF, inOutF, amtF))
                 .ContinueWith(t =>
                 {
                     if (token != _loadToken || IsDisposed) return;
@@ -227,13 +230,20 @@ namespace ZaibPetroleumService.View
 
         private static DataTable FetchPetrolData(
             string searchText, DateTime startDate, DateTime endDate,
-            string locFilter = "", string itemFilter = "", string modelFilter = "", string inOutFilter = "")
+            string locFilter = "", string itemFilter = "", string modelFilter = "",
+            string inOutFilter = "", string amountFilter = "")
         {
             searchText = (searchText ?? string.Empty).Trim();
             locFilter = (locFilter ?? "").Trim();
             itemFilter = (itemFilter ?? "").Trim();
             modelFilter = (modelFilter ?? "").Trim();
             inOutFilter = (inOutFilter ?? "").Trim();
+            amountFilter = (amountFilter ?? "").Trim();
+            decimal amountVal = 0m;
+            bool hasAmount = decimal.TryParse(amountFilter,
+                NumberStyles.Number, CultureInfo.InvariantCulture, out amountVal)
+                || decimal.TryParse(amountFilter, NumberStyles.Number, CultureInfo.CurrentCulture, out amountVal);
+            if (!hasAmount) amountFilter = "";
             // Sale + Credit dono. Credit entry (IsInitialEntry=0): Credit column mein wasooli.
             // Running Balance = full-history cumulative — SAME formula as Amount + CreditVal columns
             // (Litter×Rate+Adv when both > 0, else Amount+Adv) − Credit. Date/search pe 0 se start nahi.
@@ -317,12 +327,18 @@ FROM PetrolAdd
 INNER JOIN AddCustomer ON PetrolAdd.CustomerId = AddCustomer.id
 WHERE 1=1";
 
-            // VIP filters — Location / Item / Vehicle Model / In-Out (All = empty)
+            // VIP filters — Location / Item / Vehicle Model / In-Out / Amount (All = empty)
+            // Amount: In pe Amount, Out pe Amount ya Credit match
             const string vipFilterSql = @"
   AND (@LocFilter = '' OR TRIM(IFNULL(PetrolAdd.SaleLocation,'')) = @LocFilter)
   AND (@ItemFilter = '' OR TRIM(IFNULL(PetrolAdd.SaleItem,'')) = @ItemFilter)
   AND (@ModelFilter = '' OR TRIM(IFNULL(PetrolAdd.SaleVehicleModel,'')) = @ModelFilter)
-  AND (@InOutFilter = '' OR IFNULL(NULLIF(TRIM(IFNULL(PetrolAdd.SaleInOut,'')),''),'In') = @InOutFilter)";
+  AND (@InOutFilter = '' OR IFNULL(NULLIF(TRIM(IFNULL(PetrolAdd.SaleInOut,'')),''),'In') = @InOutFilter)
+  AND (
+        @HasAmount = 0
+        OR ABS(IFNULL(PetrolAdd.Amount, 0) - @AmountVal) < 0.005
+        OR ABS(IFNULL(PetrolAdd.Credit, 0) - @AmountVal) < 0.005
+      )";
 
             var dt = new DataTable();
             using (var con = new SQLiteConnection(projectconnection.conReturn()))
@@ -337,6 +353,8 @@ WHERE 1=1";
                     cmd.Parameters.AddWithValue("@ItemFilter", itemFilter);
                     cmd.Parameters.AddWithValue("@ModelFilter", modelFilter);
                     cmd.Parameters.AddWithValue("@InOutFilter", inOutFilter);
+                    cmd.Parameters.AddWithValue("@HasAmount", string.IsNullOrEmpty(amountFilter) ? 0 : 1);
+                    cmd.Parameters.AddWithValue("@AmountVal", (double)amountVal);
                 }
 
                 // Date range hamesha — search khali ya Name/Vehicle dono cases mein

@@ -1,14 +1,18 @@
 using Guna.UI2.WinForms;
 using System;
+using System.Collections.Generic;
 using System.Data;
+using System.Data.SQLite;
 using System.Drawing;
+using System.Globalization;
 using System.Windows.Forms;
+using ZaibPetroleumService.ProjectConnection;
 using ZaibPetroleumService.ReportForm;
 
 namespace ZaibPetroleumService.View
 {
     /// <summary>
-    /// Daily Diesel Sales VIP grid + filters (Location/Item/Vehicle Model/In-Out);
+    /// Daily Diesel Sales VIP grid + filters (Location/Item/Vehicle Model/In-Out/Amount);
     /// Balance column hide — sirf Running Balance (TotalBalance); both scrollbars.
     /// </summary>
     public partial class frmDiselView
@@ -24,6 +28,7 @@ namespace ZaibPetroleumService.View
         private Guna2ComboBox cbDailyItemFilter;
         private Guna2ComboBox cbDailyModelFilter;
         private Guna2ComboBox cbDailyInOutFilter;
+        private Guna2ComboBox cbDailyAmountFilter;
         private Guna2Button _btnDailyVipReport;
         private Guna2Button _btnDailyAzAttach;
 
@@ -85,12 +90,18 @@ namespace ZaibPetroleumService.View
                 cbDailyModelFilter.SelectedIndex = 0;
                 cbDailyModelFilter.SelectedIndexChanged += DailyVipFilter_Changed;
 
-                cbDailyInOutFilter = MakeDailyVipFilterCombo("cbDailyInOutFilter", new Point(436, 52), 105);
+                cbDailyInOutFilter = MakeDailyVipFilterCombo("cbDailyInOutFilter", new Point(436, 52), 95);
                 cbDailyInOutFilter.Items.Add("All In/Out");
                 cbDailyInOutFilter.Items.Add("In");
                 cbDailyInOutFilter.Items.Add("Out");
                 cbDailyInOutFilter.SelectedIndex = 0;
                 cbDailyInOutFilter.SelectedIndexChanged += DailyVipFilter_Changed;
+
+                cbDailyAmountFilter = MakeDailyVipFilterCombo("cbDailyAmountFilter", new Point(539, 52), 120);
+                cbDailyAmountFilter.Items.Add("All Amount");
+                cbDailyAmountFilter.SelectedIndex = 0;
+                cbDailyAmountFilter.SelectedIndexChanged += DailyVipFilter_Changed;
+                try { RefreshDailyVipAmountFilterItems(); } catch { }
 
                 if (panel1 != null)
                 {
@@ -98,16 +109,92 @@ namespace ZaibPetroleumService.View
                     panel1.Controls.Add(cbDailyItemFilter);
                     panel1.Controls.Add(cbDailyModelFilter);
                     panel1.Controls.Add(cbDailyInOutFilter);
+                    panel1.Controls.Add(cbDailyAmountFilter);
                     cbDailyLocFilter.BringToFront();
                     cbDailyItemFilter.BringToFront();
                     cbDailyModelFilter.BringToFront();
                     cbDailyInOutFilter.BringToFront();
+                    cbDailyAmountFilter.BringToFront();
                 }
 
                 SetupDailyVipReportButton();
                 SetupDailyAzAttachButton();
             }
             catch { }
+        }
+
+        /// <summary>Distinct Amount/Credit values — All Amount + sorted list.</summary>
+        private void RefreshDailyVipAmountFilterItems()
+        {
+            if (cbDailyAmountFilter == null) return;
+
+            string keep = "";
+            try
+            {
+                if (cbDailyAmountFilter.SelectedIndex > 0)
+                    keep = cbDailyAmountFilter.SelectedItem?.ToString()?.Trim() ?? "";
+            }
+            catch { }
+
+            var amounts = new SortedSet<decimal>(Comparer<decimal>.Create((a, b) => b.CompareTo(a)));
+            try
+            {
+                using (var con = new SQLiteConnection(projectconnection.conReturn()))
+                {
+                    con.Open();
+                    using (var cmd = con.CreateCommand())
+                    {
+                        cmd.CommandText =
+                            @"SELECT DISTINCT ROUND(IFNULL(Amount,0), 2) AS V FROM PetrolAdd WHERE IFNULL(Amount,0) > 0
+                              UNION
+                              SELECT DISTINCT ROUND(IFNULL(Credit,0), 2) AS V FROM PetrolAdd WHERE IFNULL(Credit,0) > 0";
+                        using (var r = cmd.ExecuteReader())
+                        {
+                            while (r.Read())
+                            {
+                                if (r[0] == null || r[0] == DBNull.Value) continue;
+                                decimal v = Convert.ToDecimal(r[0]);
+                                if (v > 0) amounts.Add(v);
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                _suppressDailyVipFilterLoad = true;
+                cbDailyAmountFilter.Items.Clear();
+                cbDailyAmountFilter.Items.Add("All Amount");
+                foreach (decimal v in amounts)
+                    cbDailyAmountFilter.Items.Add(FormatDailyVipAmount(v));
+
+                int sel = 0;
+                if (!string.IsNullOrEmpty(keep))
+                {
+                    for (int i = 1; i < cbDailyAmountFilter.Items.Count; i++)
+                    {
+                        if (string.Equals(cbDailyAmountFilter.Items[i]?.ToString(), keep, StringComparison.OrdinalIgnoreCase))
+                        {
+                            sel = i;
+                            break;
+                        }
+                    }
+                }
+                cbDailyAmountFilter.SelectedIndex = sel;
+            }
+            finally
+            {
+                _suppressDailyVipFilterLoad = false;
+            }
+        }
+
+        private static string FormatDailyVipAmount(decimal v)
+        {
+            if (v == Math.Truncate(v))
+                return ((long)v).ToString(CultureInfo.InvariantCulture);
+            return v.ToString("0.##", CultureInfo.InvariantCulture);
         }
 
         private void SetupDailyVipReportButton()
@@ -218,8 +305,9 @@ namespace ZaibPetroleumService.View
                 string itemF = GetDailyVipItemFilter();
                 string modelF = GetDailyVipModelFilter();
                 string inOutF = GetDailyVipInOutFilter();
+                string amtF = GetDailyVipAmountFilter();
 
-                DataTable raw = FetchPetrolData(searchText, startDate, endDate, locF, itemF, modelF, inOutF);
+                DataTable raw = FetchPetrolData(searchText, startDate, endDate, locF, itemF, modelF, inOutF, amtF);
                 DataTable ledger = VipLedgerReportHelper.NormalizeLedgerTable(raw, fromDailyDiesel: true);
 
                 ReportWindowHelper.ShowOnceKeyed("VipLedger.DailyDiesel", () =>
@@ -378,6 +466,16 @@ namespace ZaibPetroleumService.View
             {
                 if (cbDailyInOutFilter == null || cbDailyInOutFilter.SelectedIndex <= 0) return "";
                 return cbDailyInOutFilter.SelectedItem?.ToString()?.Trim() ?? "";
+            }
+            catch { return ""; }
+        }
+
+        private string GetDailyVipAmountFilter()
+        {
+            try
+            {
+                if (cbDailyAmountFilter == null || cbDailyAmountFilter.SelectedIndex <= 0) return "";
+                return cbDailyAmountFilter.SelectedItem?.ToString()?.Trim() ?? "";
             }
             catch { return ""; }
         }
