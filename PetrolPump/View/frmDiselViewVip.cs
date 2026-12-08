@@ -28,7 +28,9 @@ namespace ZaibPetroleumService.View
         private Guna2ComboBox cbDailyItemFilter;
         private Guna2ComboBox cbDailyModelFilter;
         private Guna2ComboBox cbDailyInOutFilter;
-        private Guna2ComboBox cbDailyAmountFilter;
+        private Guna2TextBox txtDailyAmountFilter;
+        private readonly Timer _amountFilterDebounce = new Timer { Interval = 400 };
+        private bool _amountFilterDebounceWired;
         private Guna2Button _btnDailyVipReport;
         private Guna2Button _btnDailyAzAttach;
 
@@ -97,10 +99,7 @@ namespace ZaibPetroleumService.View
                 cbDailyInOutFilter.SelectedIndex = 0;
                 cbDailyInOutFilter.SelectedIndexChanged += DailyVipFilter_Changed;
 
-                cbDailyAmountFilter = MakeDailyVipFilterCombo("cbDailyAmountFilter", new Point(539, 52), 120);
-                cbDailyAmountFilter.Items.Add("All Amount");
-                cbDailyAmountFilter.SelectedIndex = 0;
-                cbDailyAmountFilter.SelectedIndexChanged += DailyVipFilter_Changed;
+                txtDailyAmountFilter = MakeDailyVipAmountFilterTextBox(new Point(539, 52), 120);
                 try { RefreshDailyVipAmountFilterItems(); } catch { }
 
                 if (panel1 != null)
@@ -109,12 +108,12 @@ namespace ZaibPetroleumService.View
                     panel1.Controls.Add(cbDailyItemFilter);
                     panel1.Controls.Add(cbDailyModelFilter);
                     panel1.Controls.Add(cbDailyInOutFilter);
-                    panel1.Controls.Add(cbDailyAmountFilter);
+                    panel1.Controls.Add(txtDailyAmountFilter);
                     cbDailyLocFilter.BringToFront();
                     cbDailyItemFilter.BringToFront();
                     cbDailyModelFilter.BringToFront();
                     cbDailyInOutFilter.BringToFront();
-                    cbDailyAmountFilter.BringToFront();
+                    txtDailyAmountFilter.BringToFront();
                 }
 
                 SetupDailyVipReportButton();
@@ -123,18 +122,71 @@ namespace ZaibPetroleumService.View
             catch { }
         }
 
-        /// <summary>Distinct Amount/Credit values — All Amount + sorted list.</summary>
+        private Guna2TextBox MakeDailyVipAmountFilterTextBox(Point location, int width)
+        {
+            var tb = new Guna2TextBox
+            {
+                AutoRoundedCorners = true,
+                BorderColor = Color.FromArgb(112, 51, 255),
+                BorderRadius = 17,
+                Cursor = Cursors.IBeam,
+                FillColor = Color.FromArgb(32, 36, 61),
+                Font = new Font("Segoe UI Semibold", 10F, FontStyle.Bold),
+                ForeColor = Color.White,
+                Location = location,
+                Name = "txtDailyAmountFilter",
+                PlaceholderText = "Amount",
+                Size = new Size(width, 36),
+                AutoCompleteMode = AutoCompleteMode.SuggestAppend,
+                AutoCompleteSource = AutoCompleteSource.CustomSource,
+                AutoCompleteCustomSource = new AutoCompleteStringCollection()
+            };
+            tb.KeyPress += (s, e) =>
+            {
+                if (char.IsControl(e.KeyChar)) return;
+                if (char.IsDigit(e.KeyChar)) return;
+                if (e.KeyChar == '.' && !(tb.Text ?? "").Contains(".")) return;
+                e.Handled = true;
+            };
+            tb.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    e.SuppressKeyPress = true;
+                    _amountFilterDebounce.Stop();
+                    if (!_suppressDailyVipFilterLoad)
+                        try { LoadData1(); } catch { }
+                }
+            };
+            tb.Leave += (s, e) =>
+            {
+                _amountFilterDebounce.Stop();
+                if (!_suppressDailyVipFilterLoad)
+                    try { LoadData1(); } catch { };
+            };
+            if (!_amountFilterDebounceWired)
+            {
+                _amountFilterDebounceWired = true;
+                _amountFilterDebounce.Tick += (s, e) =>
+                {
+                    _amountFilterDebounce.Stop();
+                    if (_suppressDailyVipFilterLoad) return;
+                    try { LoadData1(); } catch { }
+                };
+            }
+            tb.TextChanged += (s, e) =>
+            {
+                if (_suppressDailyVipFilterLoad) return;
+                _amountFilterDebounce.Stop();
+                _amountFilterDebounce.Start();
+            };
+            return tb;
+        }
+
+        /// <summary>Amount suggest list — distinct Amount/Credit values.</summary>
         private void RefreshDailyVipAmountFilterItems()
         {
-            if (cbDailyAmountFilter == null) return;
-
-            string keep = "";
-            try
-            {
-                if (cbDailyAmountFilter.SelectedIndex > 0)
-                    keep = cbDailyAmountFilter.SelectedItem?.ToString()?.Trim() ?? "";
-            }
-            catch { }
+            if (txtDailyAmountFilter == null) return;
 
             var amounts = new SortedSet<decimal>(Comparer<decimal>.Create((a, b) => b.CompareTo(a)));
             try
@@ -164,30 +216,12 @@ namespace ZaibPetroleumService.View
 
             try
             {
-                _suppressDailyVipFilterLoad = true;
-                cbDailyAmountFilter.Items.Clear();
-                cbDailyAmountFilter.Items.Add("All Amount");
+                var auto = new AutoCompleteStringCollection();
                 foreach (decimal v in amounts)
-                    cbDailyAmountFilter.Items.Add(FormatDailyVipAmount(v));
-
-                int sel = 0;
-                if (!string.IsNullOrEmpty(keep))
-                {
-                    for (int i = 1; i < cbDailyAmountFilter.Items.Count; i++)
-                    {
-                        if (string.Equals(cbDailyAmountFilter.Items[i]?.ToString(), keep, StringComparison.OrdinalIgnoreCase))
-                        {
-                            sel = i;
-                            break;
-                        }
-                    }
-                }
-                cbDailyAmountFilter.SelectedIndex = sel;
+                    auto.Add(FormatDailyVipAmount(v));
+                txtDailyAmountFilter.AutoCompleteCustomSource = auto;
             }
-            finally
-            {
-                _suppressDailyVipFilterLoad = false;
-            }
+            catch { }
         }
 
         private static string FormatDailyVipAmount(decimal v)
@@ -474,8 +508,8 @@ namespace ZaibPetroleumService.View
         {
             try
             {
-                if (cbDailyAmountFilter == null || cbDailyAmountFilter.SelectedIndex <= 0) return "";
-                return cbDailyAmountFilter.SelectedItem?.ToString()?.Trim() ?? "";
+                if (txtDailyAmountFilter == null) return "";
+                return (txtDailyAmountFilter.Text ?? "").Trim();
             }
             catch { return ""; }
         }
