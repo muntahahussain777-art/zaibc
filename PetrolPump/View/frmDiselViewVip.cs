@@ -25,6 +25,7 @@ namespace ZaibPetroleumService.View
         private Guna2ComboBox cbDailyModelFilter;
         private Guna2ComboBox cbDailyInOutFilter;
         private Guna2Button _btnDailyVipReport;
+        private Guna2Button _btnDailyAzAttach;
 
         private void ApplyDailyVipGridUi()
         {
@@ -48,6 +49,8 @@ namespace ZaibPetroleumService.View
                 HideVipGridCol("dgvreciptno");
                 HideVipGridCol("dgvAdvance");
                 HideVipGridCol("dgvBalance"); // row Balance band — sirf Running Balance
+                HideVipGridCol("EnteredAt");
+                HideVipGridCol("dgvEnteredAt");
 
                 EnsureDailyVipFilters();
                 try { EnableQuickAmountCreditEdit(); } catch { }
@@ -102,6 +105,7 @@ namespace ZaibPetroleumService.View
                 }
 
                 SetupDailyVipReportButton();
+                SetupDailyAzAttachButton();
             }
             catch { }
         }
@@ -129,19 +133,68 @@ namespace ZaibPetroleumService.View
                     panel1.Controls.Add(_btnDailyVipReport);
                     _btnDailyVipReport.BringToFront();
                 }
-                PositionDailyVipReportButton();
+                PositionDailyVipActionButtons();
+            }
+            catch { }
+        }
+
+        private void SetupDailyAzAttachButton()
+        {
+            try
+            {
+                if (_btnDailyAzAttach != null) return;
+
+                _btnDailyAzAttach = new Guna2Button
+                {
+                    Text = "AZ Attach",
+                    AutoRoundedCorners = true,
+                    BorderRadius = 15,
+                    Size = new Size(110, 36),
+                    FillColor = Color.FromArgb(46, 90, 140),
+                    ForeColor = Color.White,
+                    Font = new Font("Segoe UI Semibold", 11F, FontStyle.Bold),
+                    Name = "btnDailyAzAttach"
+                };
+                _btnDailyAzAttach.Click += (s, e) =>
+                {
+                    using (var frm = new frmDailyDieselAzAttach())
+                        frm.ShowDialog(this);
+                    try { LoadData1(); } catch { }
+                };
+                if (panel1 != null)
+                {
+                    panel1.Controls.Add(_btnDailyAzAttach);
+                    _btnDailyAzAttach.BringToFront();
+                }
+                PositionDailyVipActionButtons();
             }
             catch { }
         }
 
         private void PositionDailyVipReportButton()
         {
+            PositionDailyVipActionButtons();
+        }
+
+        private void PositionDailyVipActionButtons()
+        {
             try
             {
-                if (_btnDailyVipReport == null || panel1 == null) return;
+                if (panel1 == null) return;
                 int addLeft = btnAdd != null ? btnAdd.Left : Math.Max(panel1.Width - 120, 660);
-                _btnDailyVipReport.Location = new Point(Math.Max(addLeft - _btnDailyVipReport.Width - 8, 560), 10);
-                _btnDailyVipReport.BringToFront();
+                int x = addLeft;
+                if (_btnDailyVipReport != null)
+                {
+                    x = Math.Max(x - _btnDailyVipReport.Width - 8, 12);
+                    _btnDailyVipReport.Location = new Point(x, 10);
+                    _btnDailyVipReport.BringToFront();
+                }
+                if (_btnDailyAzAttach != null)
+                {
+                    x = Math.Max(x - _btnDailyAzAttach.Width - 8, 12);
+                    _btnDailyAzAttach.Location = new Point(x, 10);
+                    _btnDailyAzAttach.BringToFront();
+                }
                 if (btnAdd != null) btnAdd.BringToFront();
             }
             catch { }

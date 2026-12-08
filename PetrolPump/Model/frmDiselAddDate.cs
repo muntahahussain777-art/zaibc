@@ -15,6 +15,7 @@ namespace ZaibPetroleumService.Model
         /// <summary>
         /// Save/Delete ke baad Name + Date (+ In/Out) keep.
         /// Vehicle / Amount / Credit clear — next vehicle same customer pe; Name change nahi.
+        /// NK family pe In→NK / Out→AZ; baaki customers apna naam hi.
         /// </summary>
         private void ResetAfterSaveKeepNameAndDate()
         {
@@ -29,7 +30,6 @@ namespace ZaibPetroleumService.Model
             }
             catch { }
 
-            // Name restore — Enable_reset Name clear kar sakta hai
             object keepNameId = null;
             string keepNameText = "";
             bool hadName = false;
@@ -58,31 +58,6 @@ namespace ZaibPetroleumService.Model
 
             try
             {
-                _suppressNameChange = true;
-                if (hadName)
-                {
-                    if (txtName != null) txtName.Text = keepNameText;
-                    if (cbName != null && keepNameId != null)
-                    {
-                        try { cbName.SelectedValue = keepNameId; }
-                        catch
-                        {
-                            try
-                            {
-                                int idx = cbName.FindStringExact(keepNameText);
-                                if (idx >= 0) cbName.SelectedIndex = idx;
-                            }
-                            catch { }
-                        }
-                    }
-                    _namePickedByUser = true;
-                }
-                else
-                {
-                    ClearCustomerNameSelection();
-                    _namePickedByUser = false;
-                }
-
                 _lastAppliedVehicle = "";
                 if (cbSaleInOut != null)
                 {
@@ -90,12 +65,43 @@ namespace ZaibPetroleumService.Model
                         string.Equals(keepInOut, "Out", StringComparison.OrdinalIgnoreCase) ? "Out" : "In");
                     if (idx >= 0) cbSaleInOut.SelectedIndex = idx;
                 }
+
+                if (hadName && IsNkFamilyName(keepNameText))
+                {
+                    ApplyFixedCustomerForInOut(keepInOut);
+                }
+                else if (hadName)
+                {
+                    _suppressNameChange = true;
+                    try
+                    {
+                        if (txtName != null) txtName.Text = keepNameText;
+                        if (cbName != null && keepNameId != null)
+                        {
+                            try { cbName.SelectedValue = keepNameId; }
+                            catch
+                            {
+                                try
+                                {
+                                    int idx = cbName.FindStringExact(keepNameText);
+                                    if (idx >= 0) cbName.SelectedIndex = idx;
+                                }
+                                catch { }
+                            }
+                        }
+                        _namePickedByUser = true;
+                    }
+                    finally
+                    {
+                        _suppressNameChange = false;
+                    }
+                }
+                else
+                {
+                    ApplyFixedCustomerForInOut(keepInOut);
+                }
             }
             catch { }
-            finally
-            {
-                _suppressNameChange = false;
-            }
 
             if (txtadvance != null) txtadvance.Text = "0";
             if (txtrecipt != null) txtrecipt.Text = "";

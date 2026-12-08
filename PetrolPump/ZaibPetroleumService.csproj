@@ -120,6 +120,10 @@
     <Reference Include="Newtonsoft.Json, Version=13.0.0.0, Culture=neutral, PublicKeyToken=30ad4fe6b2a6aeed, processorArchitecture=MSIL">
       <HintPath>..\packages\Newtonsoft.Json.13.0.3\lib\net45\Newtonsoft.Json.dll</HintPath>
     </Reference>
+    <Reference Include="QRCoder">
+      <HintPath>..\packages\QRCoder.1.6.0\lib\net40\QRCoder.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
     <Reference Include="System">
       <HintPath>C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8\System.dll</HintPath>
     </Reference>
@@ -300,8 +304,26 @@
     <Compile Include="Services\StockAssetsCalcEngine.cs" />
     <Compile Include="Services\SupabaseSyncService.cs" />
     <Compile Include="Services\LocalPersistence.cs" />
+    <Compile Include="Services\LocalQrSyncHost.cs" />
+    <Compile Include="Services\VehicleTypeRateStore.cs" />
+    <Compile Include="Services\RateFixPartyStore.cs" />
+    <Compile Include="Services\DailyDieselAzAttachStore.cs" />
+    <Compile Include="Services\CustomerVehicleRateStore.cs" />
+    <Compile Include="Services\RoznamchaLedgerPoster.cs" />
     <Compile Include="Services\SoftwareKnowledgeContext.cs" />
     <Compile Include="Services\GeminiQueryMode.cs" />
+    <Compile Include="View\frmQrSync.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="View\frmVehicleTypeRates.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="View\frmRateFixParties.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="View\frmDailyDieselAzAttach.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="frmGeminiChat.cs">
       <SubType>Form</SubType>
     </Compile>

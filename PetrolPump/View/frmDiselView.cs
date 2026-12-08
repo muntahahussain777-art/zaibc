@@ -294,7 +294,24 @@ SELECT PetrolAdd.pid,
        CAST(" + vipRunningBalanceSql + @" AS DECIMAL(18, 3)) AS Balance,
        CAST(NULL AS REAL) AS TotalBalance,
        IFNULL(PetrolAdd.Note, '') AS Note,
-       AddCustomer.Name,
+       CASE
+           WHEN UPPER(TRIM(IFNULL(NULLIF(TRIM(IFNULL(PetrolAdd.SaleInOut,'')),''),'In'))) = 'OUT'
+                AND (
+                     TRIM(IFNULL(AddCustomer.Name,'')) = 'NK' COLLATE NOCASE
+                     OR EXISTS (
+                         SELECT 1 FROM RateFixInParty rp
+                         WHERE IFNULL(rp.IsActive,1)=1
+                           AND rp.Name = TRIM(IFNULL(AddCustomer.Name,'')) COLLATE NOCASE
+                     )
+                     OR EXISTS (
+                         SELECT 1 FROM DailyDieselAzAttach az
+                         WHERE IFNULL(az.IsActive,1)=1
+                           AND az.Name = TRIM(IFNULL(AddCustomer.Name,'')) COLLATE NOCASE
+                     )
+                )
+               THEN 'AZ'
+           ELSE AddCustomer.Name
+       END AS Name,
        IFNULL(PetrolAdd.IsInitialEntry, 1) AS IsInitialEntry
 FROM PetrolAdd
 INNER JOIN AddCustomer ON PetrolAdd.CustomerId = AddCustomer.id
@@ -423,14 +440,91 @@ ORDER BY AddCustomer.Name COLLATE NOCASE, PetrolAdd.Date ASC, PetrolAdd.pid ASC"
 
         private static int? TryGetExactCustomerId(SQLiteConnection con, string name)
         {
+            // AZ = Out label only; entries base ledger mein hain — search AZ → NK (default mix)
+            string want = (name ?? "").Trim();
+            if (want.Length == 0) return null;
+            if (string.Equals(want, "AZ", StringComparison.OrdinalIgnoreCase))
+                want = "NK";
+
             using (var cmd = new SQLiteCommand(
                 "SELECT id FROM AddCustomer WHERE TRIM(Name) = @Name COLLATE NOCASE LIMIT 1", con))
             {
-                cmd.Parameters.AddWithValue("@Name", name.Trim());
+                cmd.Parameters.AddWithValue("@Name", want);
                 object result = cmd.ExecuteScalar();
-                if (result == null || result == DBNull.Value) return null;
-                return Convert.ToInt32(result);
+                if (result != null && result != DBNull.Value)
+                    return Convert.ToInt32(result);
             }
+
+            // Soft match: "khadim inayat" → "KADAM INAYAT" (tokens / unique last word)
+            return TrySoftMatchCustomerId(con, want);
+        }
+
+        /// <summary>
+        /// Exact miss pe: saari significant tokens LIKE, warna unique longest token.
+        /// Attach/Inayat customers NK pe na jaayein.
+        /// </summary>
+        private static int? TrySoftMatchCustomerId(SQLiteConnection con, string want)
+        {
+            if (string.IsNullOrWhiteSpace(want)) return null;
+            // NK/AZ soft match mat — exact already handle
+            if (string.Equals(want, "NK", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(want, "AZ", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            var tokens = new List<string>();
+            foreach (string part in want.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string t = part.Trim();
+                if (t.Length >= 3) tokens.Add(t);
+            }
+            if (tokens.Count == 0) return null;
+
+            try
+            {
+                // 1) Har token Name mein — agar exactly 1 customer
+                using (var cmd = con.CreateCommand())
+                {
+                    var sb = new System.Text.StringBuilder(
+                        "SELECT id FROM AddCustomer WHERE TRIM(IFNULL(Name,'')) <> ''");
+                    for (int i = 0; i < tokens.Count; i++)
+                    {
+                        sb.Append(" AND Name LIKE @t").Append(i).Append(" COLLATE NOCASE");
+                        cmd.Parameters.AddWithValue("@t" + i, "%" + tokens[i] + "%");
+                    }
+                    sb.Append(" ORDER BY LENGTH(TRIM(Name)) ASC LIMIT 2");
+                    cmd.CommandText = sb.ToString();
+                    var ids = new List<int>();
+                    using (var r = cmd.ExecuteReader())
+                    {
+                        while (r.Read())
+                            ids.Add(Convert.ToInt32(r[0]));
+                    }
+                    if (ids.Count == 1) return ids[0];
+                }
+
+                // 2) Longest token unique match (e.g. "inayat" → KADAM INAYAT)
+                string longest = tokens[0];
+                foreach (string t in tokens)
+                    if (t.Length > longest.Length) longest = t;
+
+                using (var cmd = con.CreateCommand())
+                {
+                    cmd.CommandText =
+                        @"SELECT id FROM AddCustomer
+                          WHERE Name LIKE @t COLLATE NOCASE
+                          ORDER BY LENGTH(TRIM(Name)) ASC LIMIT 2";
+                    cmd.Parameters.AddWithValue("@t", "%" + longest + "%");
+                    var ids = new List<int>();
+                    using (var r = cmd.ExecuteReader())
+                    {
+                        while (r.Read())
+                            ids.Add(Convert.ToInt32(r[0]));
+                    }
+                    if (ids.Count == 1) return ids[0];
+                }
+            }
+            catch { }
+            return null;
         }
 
         private static List<int> GetCustomerIdsByNameLike(SQLiteConnection con, string searchLike)
@@ -797,13 +891,14 @@ ORDER BY AddCustomer.Name COLLATE NOCASE, PetrolAdd.Date ASC, PetrolAdd.pid ASC"
             {
                 if (guna2DataGridView1.CurrentRow != null)
                 {
+                    int id = Convert.ToInt32(guna2DataGridView1.CurrentRow.Cells["dgvid"].Value);
+
                     // Confirm deletion
                     DialogResult confirmDelete = MessageBox.Show("Are you sure you want to delete this record?",
                                                                 "Confirm Delete", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
 
                     if (confirmDelete == DialogResult.Yes)
                     {
-                        int id = Convert.ToInt32(guna2DataGridView1.CurrentRow.Cells["dgvid"].Value);
                         int customerIdForRepair = 0;
                         try
                         {

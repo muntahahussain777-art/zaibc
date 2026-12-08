@@ -34,6 +34,7 @@ namespace ZaibPetroleumService
         private Guna2Button[] _orderedSideMenuButtons;
         private Guna2Button btnBulMal;
         private Guna2Button btnDealerLedger;
+        private Guna2Button btnQrSync;
 
         private static readonly Color MenuActiveFill = Color.FromArgb(220, 53, 69);
         private static readonly Color MenuActiveHoverFill = Color.FromArgb(255, 82, 97);
@@ -85,6 +86,7 @@ namespace ZaibPetroleumService
 
             EnsureBulMalMenuButton();
             EnsureDealerLedgerMenuButton();
+            EnsureQrSyncMenuButton();
 
             // CustomerToCustomer / CustomerToDealer / DealerToDealer — complete remove (menu se)
             try
@@ -114,6 +116,7 @@ namespace ZaibPetroleumService
                 btnBulMal,
                 guna2Button16,
                 guna2Button4,
+                btnQrSync,
                 guna2Button10
             };
 
@@ -164,6 +167,31 @@ namespace ZaibPetroleumService
             btnBulMal.ShadowDecoration.Parent = btnBulMal;
             btnBulMal.Click += btnBulMal_Click;
             PanelSideMenu.Controls.Add(btnBulMal);
+        }
+
+        private void EnsureQrSyncMenuButton()
+        {
+            if (btnQrSync != null && !btnQrSync.IsDisposed)
+                return;
+
+            btnQrSync = new Guna2Button
+            {
+                Name = "btnQrSync",
+                Text = "     QR Sync Mobile",
+                AutoRoundedCorners = true,
+                BorderRadius = 16,
+                FillColor = Color.FromArgb(180, 120, 20),
+                Font = new Font("Segoe UI Semibold", 12F, FontStyle.Bold),
+                ForeColor = Color.White,
+                Size = new Size(218, 35),
+                TextAlign = HorizontalAlignment.Left
+            };
+            btnQrSync.CheckedState.Parent = btnQrSync;
+            btnQrSync.CustomImages.Parent = btnQrSync;
+            btnQrSync.HoverState.Parent = btnQrSync;
+            btnQrSync.ShadowDecoration.Parent = btnQrSync;
+            btnQrSync.Click += btnQrSync_Click;
+            PanelSideMenu.Controls.Add(btnQrSync);
         }
 
         private void EnsureDealerLedgerMenuButton()
@@ -695,6 +723,12 @@ namespace ZaibPetroleumService
         private void btnBulMal_Click(object sender, EventArgs e)
         {
             AddControls(new frmBulMalView());
+        }
+
+        private void btnQrSync_Click(object sender, EventArgs e)
+        {
+            using (var frm = new frmQrSync())
+                frm.ShowDialog(this);
         }
 
         private void dgvFaida_Click(object sender, EventArgs e)

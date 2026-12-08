@@ -18,6 +18,7 @@ namespace ZaibPetroleumService.Model
         private string _lastAppliedVehicle = "";
         private bool _namePickedByUser; // user ne Name khud select kiya
         private bool _suppressNameChange; // programmatic Name clear/set
+        private string _mixBaseCustomerName = ""; // In Parties / NK mix: Out pe AZ dikhao, save base pe
 
         public frmDiselAdd()
         {
@@ -37,6 +38,11 @@ namespace ZaibPetroleumService.Model
                 // ⭐ yeh do nayi lines:
                 txtVehicle.Leave += txtVehicle_Leave;
                 txtVehicle.KeyDown += txtVehicle_KeyDown;
+                // Guna2 Tab KeyDown nahi deta jab tak PreviewKeyDown IsInputKey=true na ho
+                txtamount.PreviewKeyDown += AmountCredit_PreviewKeyDown;
+                txtcredit.PreviewKeyDown += AmountCredit_PreviewKeyDown;
+                txtamount.KeyDown += txtAmountOrCredit_KeyDown;
+                txtcredit.KeyDown += txtAmountOrCredit_KeyDown;
             }
             catch (Exception ex)
             {
@@ -63,6 +69,7 @@ namespace ZaibPetroleumService.Model
                     ClearCustomerNameSelection();
                     _namePickedByUser = false;
                     _lastAppliedVehicle = "";
+                    try { ApplyFixedCustomerForInOut(); } catch { }
                 }
                 txtbalance.TextChanged += new EventHandler(txtbalance_TextChanged);
                 txtamount.TextChanged += new EventHandler(txtamount_TextChanged);
@@ -108,7 +115,7 @@ namespace ZaibPetroleumService.Model
                 errorMessage.ShowDialog();
             }
         }
-        // Enter / Tab: vehicle apply → seedha Amount (phir Tab se Credit)
+        // Enter / Tab: vehicle apply → seedha Amount (phir Tab se Credit → Note)
         private void txtVehicle_KeyDown(object sender, KeyEventArgs e)
         {
             try
@@ -126,6 +133,80 @@ namespace ZaibPetroleumService.Model
                 ErrorFormMessage errorMessage = new ErrorFormMessage("Error (txtVehicle_KeyDown): " + ex.Message, "Error");
                 errorMessage.ShowDialog();
             }
+        }
+
+        private void AmountCredit_PreviewKeyDown(object sender, PreviewKeyDownEventArgs e)
+        {
+            if (e.KeyCode == Keys.Tab)
+                e.IsInputKey = true;
+        }
+
+        // Amount Tab → Note; Amount Enter (+vehicle) → Credit; Credit Tab/Enter → Note
+        private void txtAmountOrCredit_KeyDown(object sender, KeyEventArgs e)
+        {
+            try
+            {
+                if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Tab)
+                {
+                    e.SuppressKeyPress = true;
+                    e.Handled = true;
+                    Control src = sender as Control;
+                    if (IsUnderControl(src, txtamount))
+                        FocusDailyVipNextFromAmountOrCredit(txtamount, isTab: e.KeyCode == Keys.Tab);
+                    else if (IsUnderControl(src, txtcredit))
+                        FocusDailyVipNextFromAmountOrCredit(txtcredit, isTab: e.KeyCode == Keys.Tab);
+                    else
+                        FocusDailyVipNextFromAmountOrCredit(src, isTab: e.KeyCode == Keys.Tab);
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Tab: Amount likha → Note; Amount khali → Credit;
+        /// Credit likha/khali → Note (Vehicle pe wrap nahi).
+        /// </summary>
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            try
+            {
+                if (keyData == Keys.Tab)
+                {
+                    Control focus = ActiveControl;
+                    if (IsUnderControl(focus, txtamount))
+                    {
+                        bool hasAmount = !string.IsNullOrWhiteSpace(
+                            (txtamount.Text ?? "").Replace(",", "").Trim());
+                        if (hasAmount)
+                        {
+                            if (txtnote != null) { txtnote.Focus(); txtnote.Select(); }
+                        }
+                        else
+                        {
+                            if (txtcredit != null) { txtcredit.Focus(); txtcredit.Select(); }
+                        }
+                        return true;
+                    }
+                    if (IsUnderControl(focus, txtcredit))
+                    {
+                        // Credit se Tab hamesha Note — Vehicle pe mat jao
+                        if (txtnote != null) { txtnote.Focus(); txtnote.Select(); }
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private static bool IsUnderControl(Control child, Control parent)
+        {
+            if (child == null || parent == null) return false;
+            for (Control c = child; c != null; c = c.Parent)
+            {
+                if (c == parent) return true;
+            }
+            return false;
         }
 
         // Leave: empty/changed vehicle pe apply; same vehicle + Name already picked → Name mat chhoo
@@ -181,6 +262,19 @@ namespace ZaibPetroleumService.Model
                 RestoreCustomerNameIfNeeded(keepName, keepNameId, keepNameText);
                 return;
             }
+
+            // Fast find: "404" → "TTD-404" (contains / end match)
+            try
+            {
+                string resolved = ResolveVehicleNumberFast(vehicle);
+                if (!string.IsNullOrWhiteSpace(resolved)
+                    && !string.Equals(resolved, vehicle, StringComparison.OrdinalIgnoreCase))
+                {
+                    vehicle = resolved.Trim();
+                    txtVehicle.Text = vehicle;
+                }
+            }
+            catch { }
 
             bool vehicleChanged = !string.Equals(vehicle, _lastAppliedVehicle, StringComparison.OrdinalIgnoreCase);
 
@@ -309,7 +403,19 @@ namespace ZaibPetroleumService.Model
             {
                 if (e.Control)
                 {
-                    if (e.KeyCode == Keys.D1)
+                    if (e.KeyCode == Keys.Left)
+                    {
+                        e.SuppressKeyPress = true;
+                        e.Handled = true;
+                        try { if (txtdate != null) txtdate.Value = txtdate.Value.Date.AddDays(-1); } catch { }
+                    }
+                    else if (e.KeyCode == Keys.Right)
+                    {
+                        e.SuppressKeyPress = true;
+                        e.Handled = true;
+                        try { if (txtdate != null) txtdate.Value = txtdate.Value.Date.AddDays(1); } catch { }
+                    }
+                    else if (e.KeyCode == Keys.D1)
                     {
                         e.SuppressKeyPress = true;
                         EnterDailyVipFastTextMode();
@@ -445,12 +551,12 @@ namespace ZaibPetroleumService.Model
 
                 decimal litter = 0, rate = 0, credit = 0, amount = 0;
 
-                bool hasLitter = decimal.TryParse((txtlitter.Text ?? "").Replace(",", ""), out litter) && litter > 0;
-                bool hasRate = decimal.TryParse((txtrate.Text ?? "").Replace(",", ""), out rate) && rate > 0;
+                bool hasLitter = decimal.TryParse((txtlitter.Text ?? "").Replace(",", ""), NumberStyles.Any, CultureInfo.InvariantCulture, out litter) && litter > 0;
+                bool hasRate = decimal.TryParse((txtrate.Text ?? "").Replace(",", ""), NumberStyles.Any, CultureInfo.InvariantCulture, out rate) && rate > 0;
                 // VIP: Advance remove — balance mein advance 0
                 if (txtadvance != null) txtadvance.Text = "0";
-                decimal.TryParse((txtcredit.Text ?? "").Replace(",", ""), out credit);
-                bool isAmountValid = decimal.TryParse((txtamount.Text ?? "").Replace(",", ""), out amount);
+                decimal.TryParse((txtcredit.Text ?? "").Replace(",", ""), NumberStyles.Any, CultureInfo.InvariantCulture, out credit);
+                bool isAmountValid = decimal.TryParse((txtamount.Text ?? "").Replace(",", ""), NumberStyles.Any, CultureInfo.InvariantCulture, out amount);
 
                 // Litter+Rate mode: Amount = Litter×Rate, Balance hamesha usi se
                 if (hasLitter && hasRate)
@@ -486,7 +592,10 @@ namespace ZaibPetroleumService.Model
 
         private static string FmtMoney(decimal v)
         {
-            return string.Format(CultureInfo.InvariantCulture, "{0:N0}", v);
+            // Litter×Rate amount — decimal preserve; whole → commas only
+            if (v == decimal.Truncate(v))
+                return v.ToString("#,##0", CultureInfo.InvariantCulture);
+            return v.ToString("#,##0.####", CultureInfo.InvariantCulture);
         }
 
         private void LoadData()
@@ -559,6 +668,8 @@ namespace ZaibPetroleumService.Model
             finally
             {
                 _loadingData = false;
+                // Out pe Name AZ dikhao (CustomerId phir bhi NK)
+                try { ApplyFixedCustomerForInOut(); } catch { }
                 // Open pe Balance = Amount − Credit + Advance (mismatch na rahe)
                 SyncBalanceFromAmount();
             }
@@ -568,32 +679,6 @@ namespace ZaibPetroleumService.Model
         {
             try
             {
-                string customerName = string.Empty;
-
-                if (txtName.Visible && !string.IsNullOrWhiteSpace(txtName.Text))
-                {
-                    customerName = txtName.Text;
-                }
-                else if (cbName.SelectedValue != null && cbName.SelectedValue != DBNull.Value
-                    && int.TryParse(cbName.SelectedValue.ToString(), out int selId) && selId > 0)
-                {
-                    customerName = cbName.Text;
-                }
-                else
-                {
-                    CustomeMessage validationMessage = new CustomeMessage("Customer select karein ya naam daalein!", "Warning");
-                    validationMessage.ShowDialog();
-                    try
-                    {
-                        if (txtName != null && txtName.Visible) txtName.Focus();
-                        else if (cbName != null) cbName.Focus();
-                    }
-                    catch { }
-                    return;
-                }
-                // ... (baaki tumhara code same ka same)
-
-
                 // VIP: Advance / Receipt band
                 if (txtadvance != null) txtadvance.Text = "0";
                 if (txtrecipt != null) txtrecipt.Text = "";
@@ -626,16 +711,6 @@ namespace ZaibPetroleumService.Model
                     }
                 }
 
-                int customerId = ResolveCustomerIdForSave(customerName);
-                if (customerId <= 0)
-                {
-                    CustomeMessage validationMessage = new CustomeMessage(
-                        "Customer select karein ya sahi naam likhein!\n(Milta-julta naam mix nahi hoga — exact naam chahiye.)",
-                        "Warning");
-                    validationMessage.ShowDialog();
-                    return;
-                }
-
                 // ——— Normal SALE (IsInitialEntry=1) ———
                 if (litter > 0 && rate > 0 && amount <= 0)
                     amount = litter * rate;
@@ -653,6 +728,38 @@ namespace ZaibPetroleumService.Model
                 string saleInOut = GetVipSaleInOut();
                 if (credit > 0 && !string.Equals(saleInOut, "Out", StringComparison.OrdinalIgnoreCase))
                     saleInOut = "Out";
+
+                // NK / In Parties mix: In→base naam / Out→AZ display; baaki customers apna naam
+                try { ApplyFixedCustomerForInOut(saleInOut); } catch { }
+
+                string customerName = GetCurrentCustomerNameDisplay();
+                if (string.IsNullOrWhiteSpace(customerName))
+                {
+                    CustomeMessage validationMessage = new CustomeMessage("Customer select karein ya naam daalein!", "Warning");
+                    validationMessage.ShowDialog();
+                    try
+                    {
+                        if (txtName != null && txtName.Visible) txtName.Focus();
+                        else if (cbName != null) cbName.Focus();
+                    }
+                    catch { }
+                    return;
+                }
+
+                int customerId;
+                if (IsNkFamilyName(customerName) || IsInPartyMixName(customerName))
+                    customerId = ResolveMixLedgerCustomerId(customerName); // AZ display → base ledger
+                else
+                    customerId = ResolveCustomerIdForSave(customerName);
+
+                if (customerId <= 0)
+                {
+                    CustomeMessage validationMessage = new CustomeMessage(
+                        "Customer select karein ya sahi naam likhein!\n(Milta-julta naam mix nahi hoga — exact naam chahiye.)",
+                        "Warning");
+                    validationMessage.ShowDialog();
+                    return;
+                }
 
                 string qry;
                 Hashtable htSave = new Hashtable();
@@ -737,10 +844,11 @@ namespace ZaibPetroleumService.Model
                     }
 
                     // Name + Date fix (Dealer Amount jaisa)
+                    bool hadVehicle = !string.IsNullOrWhiteSpace(txtVehicle != null ? txtVehicle.Text : null);
                     ResetAfterSaveKeepNameAndDate();
                     id = 0;
                     TotalBalance = 0;
-                    try { txtVehicle.Focus(); txtVehicle.Select(); } catch { }
+                    FocusDailyVipAfterSave(hadVehicle);
                 }
                 else if (isEdit)
                 {
@@ -786,9 +894,12 @@ namespace ZaibPetroleumService.Model
                             }
                             catch { }
 
+                            int deletePid = id;
                             int r = MainClass.DeleteWithTombstone("PetrolAdd", "pid", id, "zaib_petrol_entries");
                             if (r > 0)
                             {
+                                // Roznamcha-linked: Roznamcha + Dealer Amount bhi delete
+                                try { Services.RoznamchaLedgerPoster.RemoveAfterPetrolDelete(deletePid); } catch { }
                                 if (customerIdForRepair > 0)
                                     BalanceConfirmationService.RecalculateCustomerPetrolBalances(customerIdForRepair);
                                 CustomeMessage successMessage = new CustomeMessage("Record delete ho gaya!", "Success");
@@ -880,11 +991,13 @@ namespace ZaibPetroleumService.Model
             if (_loadingData || _syncingFields) return;
             try
             {
-                string currentText = txtbalance.Text.Replace(",", "");
-                if (decimal.TryParse(currentText, out decimal value))
+                string currentText = (txtbalance.Text ?? "").Replace(",", "").Trim();
+                if (currentText.EndsWith(".", StringComparison.Ordinal) || currentText == ".")
+                    return;
+                if (decimal.TryParse(currentText, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal value))
                 {
                     _syncingFields = true;
-                    txtbalance.Text = string.Format(CultureInfo.InvariantCulture, "{0:N0}", value);
+                    txtbalance.Text = FmtMoney(value);
                     txtbalance.SelectionStart = txtbalance.Text.Length;
                     _syncingFields = false;
                 }
@@ -931,11 +1044,13 @@ namespace ZaibPetroleumService.Model
             if (_loadingData || _syncingFields) return;
             try
             {
-                string currentText = txtamount.Text.Replace(",", "");
-                if (decimal.TryParse(currentText, out decimal value))
+                string currentText = (txtamount.Text ?? "").Replace(",", "").Trim();
+                if (currentText.EndsWith(".", StringComparison.Ordinal) || currentText == ".")
+                    return;
+                if (decimal.TryParse(currentText, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal value))
                 {
                     _syncingFields = true;
-                    txtamount.Text = string.Format(CultureInfo.InvariantCulture, "{0:N0}", value);
+                    txtamount.Text = FmtMoney(value);
                     txtamount.SelectionStart = txtamount.Text.Length;
                     _syncingFields = false;
                     // Amount badla → Balance turant sync (alag Balance issue nahi)
@@ -1216,6 +1331,234 @@ namespace ZaibPetroleumService.Model
             if (dt != null && dt.Rows.Count > 0)
                 return Convert.ToInt32(dt.Rows[0]["id"]);
             return 0;
+        }
+
+        /// <summary>
+        /// NK ya In Parties mix: In→base naam, Out→AZ (display); save base CustomerId pe.
+        /// Baaki customers — In/Out pe naam change nahi.
+        /// </summary>
+        private void ApplyFixedCustomerForInOut(string saleInOut = null)
+        {
+            if (_loadingData) return;
+
+            string current = GetCurrentCustomerNameDisplay();
+            if (!string.IsNullOrWhiteSpace(current))
+            {
+                if (DailyDieselAzAttachStore.IsAzMixCustomer(current))
+                    _mixBaseCustomerName = current.Trim();
+                else if (IsNkFamilyName(current) && !string.Equals(current, "AZ", StringComparison.OrdinalIgnoreCase))
+                    _mixBaseCustomerName = "NK";
+                else if (!IsNkFamilyName(current) && !IsInPartyMixName(current)
+                         && string.IsNullOrWhiteSpace(_mixBaseCustomerName))
+                    return; // normal customer — mat chhoo
+            }
+
+            // Blank / NK-AZ / AZ-attach mix pe hi mapping
+            bool mixContext = string.IsNullOrWhiteSpace(current)
+                || IsNkFamilyName(current)
+                || IsInPartyMixName(current)
+                || (!string.IsNullOrWhiteSpace(_mixBaseCustomerName)
+                    && (IsNkFamilyName(current) || string.Equals(current, "AZ", StringComparison.OrdinalIgnoreCase)));
+            if (!mixContext) return;
+
+            string io = saleInOut;
+            if (string.IsNullOrWhiteSpace(io))
+                io = GetVipSaleInOut();
+
+            string baseName = string.IsNullOrWhiteSpace(_mixBaseCustomerName) ? "NK" : _mixBaseCustomerName;
+            if (DailyDieselAzAttachStore.IsAzMixCustomer(baseName))
+            {
+                EnsureFixedCustomerExists(baseName);
+                EnsureFixedCustomerExists("AZ");
+                if (string.Equals(io, "Out", StringComparison.OrdinalIgnoreCase))
+                    SelectCustomerByName("AZ");
+                else
+                    SelectCustomerByName(baseName);
+                return;
+            }
+
+            // Default NK family
+            EnsureFixedCustomerExists("NK");
+            _mixBaseCustomerName = "NK";
+            if (string.Equals(io, "Out", StringComparison.OrdinalIgnoreCase))
+            {
+                EnsureFixedCustomerExists("AZ");
+                SelectCustomerByName("AZ");
+            }
+            else
+            {
+                SelectCustomerByName("NK");
+            }
+        }
+
+        private static bool IsNkFamilyName(string name)
+        {
+            string n = (name ?? "").Trim();
+            return string.Equals(n, "NK", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(n, "AZ", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool IsInPartyMixName(string name)
+        {
+            string n = (name ?? "").Trim();
+            if (n.Length == 0) return false;
+            if (string.Equals(n, "AZ", StringComparison.OrdinalIgnoreCase)
+                && DailyDieselAzAttachStore.IsAzMixCustomer(_mixBaseCustomerName))
+                return true;
+            return DailyDieselAzAttachStore.IsAzMixCustomer(n);
+        }
+
+        /// <summary>AZ display → attached customer / NK base ledger id.</summary>
+        private int ResolveMixLedgerCustomerId(string displayName)
+        {
+            string n = (displayName ?? "").Trim();
+            if (string.Equals(n, "AZ", StringComparison.OrdinalIgnoreCase))
+            {
+                string baseName = string.IsNullOrWhiteSpace(_mixBaseCustomerName) ? "NK" : _mixBaseCustomerName;
+                if (DailyDieselAzAttachStore.IsAzMixCustomer(baseName))
+                {
+                    EnsureFixedCustomerExists(baseName);
+                    // Name se id — SelectedValue AZ hota hai Out pe, usko ignore
+                    return ResolveCustomerIdByNameOnly(baseName);
+                }
+                return ResolveNkCustomerId();
+            }
+            if (DailyDieselAzAttachStore.IsAzMixCustomer(n))
+            {
+                _mixBaseCustomerName = n;
+                EnsureFixedCustomerExists(n);
+                return ResolveCustomerIdByNameOnly(n);
+            }
+            return ResolveNkCustomerId();
+        }
+
+        /// <summary>Combo SelectedValue ignore — sirf naam se customer id.</summary>
+        private int ResolveCustomerIdByNameOnly(string customerName)
+        {
+            if (string.IsNullOrWhiteSpace(customerName))
+                return 0;
+            var ht = new Hashtable { { "@name", customerName.Trim() } };
+            DataTable dt = MainClass.ExecuteSelectQuery(
+                "SELECT id FROM AddCustomer WHERE TRIM(Name) = @name COLLATE NOCASE LIMIT 1", ht);
+            if (dt != null && dt.Rows.Count > 0)
+                return Convert.ToInt32(dt.Rows[0]["id"]);
+            return 0;
+        }
+
+        private string GetCurrentCustomerNameDisplay()
+        {
+            try
+            {
+                if (txtName != null && txtName.Visible && !string.IsNullOrWhiteSpace(txtName.Text))
+                    return txtName.Text.Trim();
+                if (cbName != null && cbName.SelectedValue != null && cbName.SelectedValue != DBNull.Value
+                    && !(cbName.SelectedValue is DataRowView)
+                    && int.TryParse(cbName.SelectedValue.ToString(), out int sid) && sid > 0)
+                    return (cbName.Text ?? "").Trim();
+                if (txtName != null && !string.IsNullOrWhiteSpace(txtName.Text))
+                    return txtName.Text.Trim();
+            }
+            catch { }
+            return "";
+        }
+
+        /// <summary>NK customer id (AZ display entries bhi isi pe).</summary>
+        private int ResolveNkCustomerId()
+        {
+            EnsureFixedCustomerExists("NK");
+            var ht = new Hashtable { { "@name", "NK" } };
+            DataTable dt = MainClass.ExecuteSelectQuery(
+                "SELECT id FROM AddCustomer WHERE TRIM(IFNULL(Name,'')) = @name COLLATE NOCASE LIMIT 1", ht);
+            if (dt != null && dt.Rows.Count > 0)
+                return Convert.ToInt32(dt.Rows[0]["id"]);
+            return 0;
+        }
+
+        private static void EnsureFixedCustomerExists(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return;
+            try
+            {
+                using (var con = new System.Data.SQLite.SQLiteConnection(
+                    ProjectConnection.projectconnection.conReturn()))
+                {
+                    con.Open();
+                    DatabaseSchemaManager.EnsureDefaultCustomer(con, name.Trim());
+                }
+            }
+            catch { }
+        }
+
+        private void SelectCustomerByName(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return;
+            try
+            {
+                // Combo list mein AZ naya ho to refresh
+                bool foundInList = false;
+                DataTable dt = cbName != null ? cbName.DataSource as DataTable : null;
+                if (dt != null)
+                {
+                    foreach (DataRow row in dt.Rows)
+                    {
+                        if (string.Equals((row["Name"]?.ToString() ?? "").Trim(), name.Trim(),
+                            StringComparison.OrdinalIgnoreCase))
+                        {
+                            foundInList = true;
+                            break;
+                        }
+                    }
+                }
+                if (!foundInList)
+                {
+                    try { PopulateCustomerNames(); } catch { }
+                    try { LoadCustomers(); } catch { }
+                }
+
+                _suppressNameChange = true;
+                if (txtName != null) txtName.Text = name.Trim();
+                if (cbName != null)
+                {
+                    int idx = cbName.FindStringExact(name.Trim());
+                    if (idx < 0)
+                    {
+                        for (int i = 0; i < cbName.Items.Count; i++)
+                        {
+                            string t = "";
+                            try
+                            {
+                                if (cbName.Items[i] is DataRowView drv)
+                                    t = (drv["Name"]?.ToString() ?? "").Trim();
+                                else
+                                    t = (cbName.Items[i]?.ToString() ?? "").Trim();
+                            }
+                            catch { }
+                            if (string.Equals(t, name.Trim(), StringComparison.OrdinalIgnoreCase))
+                            {
+                                idx = i;
+                                break;
+                            }
+                        }
+                    }
+                    if (idx >= 0) cbName.SelectedIndex = idx;
+                    else
+                    {
+                        var ht = new Hashtable { { "@name", name.Trim() } };
+                        DataTable found = MainClass.ExecuteSelectQuery(
+                            "SELECT id FROM AddCustomer WHERE TRIM(IFNULL(Name,'')) = @name COLLATE NOCASE LIMIT 1", ht);
+                        if (found != null && found.Rows.Count > 0)
+                        {
+                            try { cbName.SelectedValue = found.Rows[0]["id"]; } catch { }
+                        }
+                    }
+                }
+                _namePickedByUser = true;
+            }
+            catch { }
+            finally
+            {
+                _suppressNameChange = false;
+            }
         }
 
         private void txtName_TextChanged(object sender, EventArgs e)

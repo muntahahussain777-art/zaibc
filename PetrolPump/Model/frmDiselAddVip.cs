@@ -25,17 +25,8 @@ namespace ZaibPetroleumService.Model
 
         private void ApplyDailyVipMode()
         {
-            try
-            {
-                using (var con = new System.Data.SQLite.SQLiteConnection(
-                    ProjectConnection.projectconnection.conReturn()))
-                {
-                    con.Open();
-                    DatabaseSchemaManager.EnsureProfessionalSchema(con);
-                }
-            }
-            catch { }
-
+            // Schema pehle se projectconnection.conReturn() pe ensure — form open pe dubara
+            // EnsureProfessionalSchema mat chalao (DB lock / hang).
             if (_dailyVipReady) return;
             _dailyVipReady = true;
 
@@ -82,10 +73,12 @@ namespace ZaibPetroleumService.Model
                 ApplyDailyVipCleanLayout();
                 ApplyDailyVipTabOrder();
                 RefreshVehicleAutoSuggest();
-                // Default: Location/Item/Model empty; In selected
+                SetupDailyNoteBankSuggest();
+                // Default: Location/Item/Model empty; In selected → Name NK
                 ClearVipLocationItemModel();
                 if (cbSaleInOut != null && cbSaleInOut.Items.Count > 0)
                     cbSaleInOut.SelectedIndex = 0;
+                try { ApplyFixedCustomerForInOut(); } catch { }
             }
             catch { }
         }
@@ -116,6 +109,10 @@ namespace ZaibPetroleumService.Model
             };
             foreach (string t in VipInOut)
                 cbSaleInOut.Items.Add(t);
+            cbSaleInOut.SelectedIndexChanged += (s, e) =>
+            {
+                try { ApplyFixedCustomerForInOut(); } catch { }
+            };
             cbSaleInOut.SelectedIndex = 0;
             Controls.Add(lblSaleInOut);
             Controls.Add(cbSaleInOut);
@@ -124,7 +121,7 @@ namespace ZaibPetroleumService.Model
         }
 
         /// <summary>
-        /// Vehicle No auto-suggest — purane numbers (ttt) type karte hi suggest.
+        /// Vehicle No auto-suggest — purane numbers type karte hi suggest.
         /// </summary>
         private void RefreshVehicleAutoSuggest()
         {
@@ -156,6 +153,80 @@ ORDER BY v COLLATE NOCASE", null);
                 txtVehicle.AutoCompleteCustomSource = auto;
             }
             catch { }
+        }
+
+        /// <summary>
+        /// Fast find: "404" → "TTD-404" (exact / ends-with / contains). Recent pehle.
+        /// </summary>
+        private string ResolveVehicleNumberFast(string typed)
+        {
+            string q = (typed ?? "").Trim();
+            if (q.Length == 0) return q;
+
+            try
+            {
+                var src = txtVehicle != null ? txtVehicle.AutoCompleteCustomSource : null;
+                if (src != null && src.Count > 0)
+                {
+                    string exact = null, endMatch = null, contain = null;
+                    foreach (string raw in src)
+                    {
+                        string v = (raw ?? "").Trim();
+                        if (v.Length == 0) continue;
+                        if (string.Equals(v, q, StringComparison.OrdinalIgnoreCase))
+                        {
+                            exact = v;
+                            break;
+                        }
+                        if (v.EndsWith(q, StringComparison.OrdinalIgnoreCase)
+                            || v.EndsWith("-" + q, StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (endMatch == null) endMatch = v;
+                        }
+                        else if (v.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            if (contain == null) contain = v;
+                        }
+                    }
+                    if (exact != null) return exact;
+                    if (endMatch != null) return endMatch;
+                    if (contain != null) return contain;
+                }
+
+                // DB fallback — recent vehicle that contains typed text
+                DataTable dt = MainClass.ExecuteSelectQuery(@"
+SELECT TRIM(v) AS v FROM (
+  SELECT vehicle AS v, Date AS d, pid AS id FROM PetrolAdd
+  WHERE TRIM(IFNULL(vehicle,'')) <> ''
+    AND (
+      TRIM(vehicle) = @q COLLATE NOCASE
+      OR TRIM(vehicle) LIKE '%' || @q ESCAPE '\' COLLATE NOCASE
+    )
+  UNION ALL
+  SELECT Vehicle AS v, Date AS d, SID AS id FROM StockDiesel
+  WHERE TRIM(IFNULL(Vehicle,'')) <> ''
+    AND (
+      TRIM(Vehicle) = @q COLLATE NOCASE
+      OR TRIM(Vehicle) LIKE '%' || @q ESCAPE '\' COLLATE NOCASE
+    )
+)
+ORDER BY
+  CASE WHEN TRIM(v) = @q COLLATE NOCASE THEN 0
+       WHEN LOWER(TRIM(v)) LIKE '%-' || LOWER(@q) THEN 1
+       WHEN LOWER(TRIM(v)) LIKE '%' || LOWER(@q) THEN 2
+       ELSE 3 END,
+  date(IFNULL(d,'1900-01-01')) DESC, id DESC
+LIMIT 1",
+                    new System.Collections.Hashtable { { "@q", q } });
+                if (dt != null && dt.Rows.Count > 0)
+                {
+                    string v = (dt.Rows[0]["v"]?.ToString() ?? "").Trim();
+                    if (v.Length > 0) return v;
+                }
+            }
+            catch { }
+
+            return q;
         }
 
         /// <summary>
@@ -232,8 +303,236 @@ LIMIT 1",
             }
         }
 
+        private static readonly string[] NoteBankNames =
+        {
+            "Allied Bank","Askari Bank","Bank Al Habib","Bank Alfalah","Faysal Bank","HBL","MCB Bank","NBP","UBL",
+            "Meezan Bank","HabibMetropolitanBank","JS Bank","Samba Bank","Soneri Bank","StandardCharteredBank",
+            "Bank of Khyber","Bank of Punjab","Summit Bank","Silk Bank","Al Baraka Bank (Pakistan)",
+            "(UPaisa)","FINCA Microfinance Bank","Apna Microfinance Bank","The First MicroFinance Bank",
+            "JazzCash","EasyPaisa","SadaPay","NayaPay"
+        };
+
+        private AutoCompleteStringCollection _noteBankNames;
+        private bool _noteBankSuggesting;
+        private ListBox _noteBankSuggestBox;
+
+        /// <summary>
+        /// Note pe bank suggest BOX (mee → list mein Meezan Bank) — select/Enter/Tab se apply.
+        /// </summary>
+        private void SetupDailyNoteBankSuggest()
+        {
+            try
+            {
+                if (txtnote == null) return;
+                _noteBankNames = new AutoCompleteStringCollection();
+                _noteBankNames.AddRange(NoteBankNames);
+                try
+                {
+                    DataTable banks = MainClass.ExecuteSelectQuery(
+                        "SELECT DISTINCT BankName FROM BankTransactions WHERE IFNULL(BankName,'') <> '' ORDER BY BankName", null);
+                    if (banks != null)
+                    {
+                        foreach (DataRow r in banks.Rows)
+                        {
+                            string b = (r["BankName"]?.ToString() ?? "").Trim();
+                            if (b.Length > 0 && !_noteBankNames.Contains(b))
+                                _noteBankNames.Add(b);
+                        }
+                    }
+                }
+                catch { }
+                try
+                {
+                    string file = System.IO.Path.Combine(LocalAppStorage.GetLocalDataDirectory(), "CustomBankNames.txt");
+                    if (System.IO.File.Exists(file))
+                    {
+                        foreach (string line in System.IO.File.ReadAllLines(file))
+                        {
+                            string b = (line ?? "").Trim();
+                            if (b.Length > 0 && !_noteBankNames.Contains(b))
+                                _noteBankNames.Add(b);
+                        }
+                    }
+                }
+                catch { }
+
+                if (_noteBankSuggestBox == null)
+                {
+                    _noteBankSuggestBox = new ListBox
+                    {
+                        Visible = false,
+                        IntegralHeight = true,
+                        Font = new Font("Segoe UI Semibold", 11F, FontStyle.Bold),
+                        BackColor = Color.FromArgb(30, 34, 64),
+                        ForeColor = Color.White,
+                        BorderStyle = BorderStyle.FixedSingle,
+                        TabStop = false
+                    };
+                    _noteBankSuggestBox.Click += (s, e) => ApplyDailyNoteBankSelection();
+                    _noteBankSuggestBox.KeyDown += (s, e) =>
+                    {
+                        if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Tab)
+                        {
+                            e.SuppressKeyPress = true;
+                            e.Handled = true;
+                            ApplyDailyNoteBankSelection();
+                        }
+                        else if (e.KeyCode == Keys.Escape)
+                        {
+                            HideDailyNoteBankSuggest();
+                            try { txtnote.Focus(); } catch { }
+                        }
+                    };
+                    Controls.Add(_noteBankSuggestBox);
+                    _noteBankSuggestBox.BringToFront();
+                }
+
+                txtnote.TextChanged -= DailyNoteBank_TextChanged;
+                txtnote.TextChanged += DailyNoteBank_TextChanged;
+                txtnote.PreviewKeyDown -= DailyNoteBank_PreviewKeyDown;
+                txtnote.PreviewKeyDown += DailyNoteBank_PreviewKeyDown;
+                txtnote.KeyDown -= DailyNoteBank_KeyDown;
+                txtnote.KeyDown += DailyNoteBank_KeyDown;
+                txtnote.Leave -= DailyNoteBank_Leave;
+                txtnote.Leave += DailyNoteBank_Leave;
+            }
+            catch { }
+        }
+
+        private void DailyNoteBank_PreviewKeyDown(object sender, PreviewKeyDownEventArgs e)
+        {
+            if (e.KeyCode == Keys.Tab || e.KeyCode == Keys.Up || e.KeyCode == Keys.Down)
+                e.IsInputKey = true;
+        }
+
+        private void DailyNoteBank_KeyDown(object sender, KeyEventArgs e)
+        {
+            try
+            {
+                if (_noteBankSuggestBox == null || !_noteBankSuggestBox.Visible || _noteBankSuggestBox.Items.Count == 0)
+                    return;
+
+                if (e.KeyCode == Keys.Down)
+                {
+                    e.SuppressKeyPress = true;
+                    e.Handled = true;
+                    int i = _noteBankSuggestBox.SelectedIndex;
+                    if (i < _noteBankSuggestBox.Items.Count - 1)
+                        _noteBankSuggestBox.SelectedIndex = i + 1;
+                    else if (i < 0)
+                        _noteBankSuggestBox.SelectedIndex = 0;
+                }
+                else if (e.KeyCode == Keys.Up)
+                {
+                    e.SuppressKeyPress = true;
+                    e.Handled = true;
+                    int i = _noteBankSuggestBox.SelectedIndex;
+                    if (i > 0) _noteBankSuggestBox.SelectedIndex = i - 1;
+                }
+                else if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Tab)
+                {
+                    e.SuppressKeyPress = true;
+                    e.Handled = true;
+                    ApplyDailyNoteBankSelection();
+                }
+                else if (e.KeyCode == Keys.Escape)
+                {
+                    e.SuppressKeyPress = true;
+                    e.Handled = true;
+                    HideDailyNoteBankSuggest();
+                }
+            }
+            catch { }
+        }
+
+        private void DailyNoteBank_Leave(object sender, EventArgs e)
+        {
+            BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    if (_noteBankSuggestBox != null && _noteBankSuggestBox.Focused) return;
+                    HideDailyNoteBankSuggest();
+                }
+                catch { }
+            }));
+        }
+
+        private void DailyNoteBank_TextChanged(object sender, EventArgs e)
+        {
+            if (_noteBankSuggesting || _noteBankNames == null || txtnote == null) return;
+            try
+            {
+                string text = (txtnote.Text ?? "").Trim();
+                if (text.Length < 1)
+                {
+                    HideDailyNoteBankSuggest();
+                    return;
+                }
+
+                var matches = new System.Collections.Generic.List<string>();
+                foreach (string b in _noteBankNames)
+                {
+                    if (b != null && b.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0)
+                        matches.Add(b);
+                    if (matches.Count >= 12) break;
+                }
+
+                if (matches.Count == 0)
+                {
+                    HideDailyNoteBankSuggest();
+                    return;
+                }
+
+                _noteBankSuggestBox.BeginUpdate();
+                _noteBankSuggestBox.Items.Clear();
+                foreach (string m in matches)
+                    _noteBankSuggestBox.Items.Add(m);
+                _noteBankSuggestBox.SelectedIndex = 0;
+                _noteBankSuggestBox.EndUpdate();
+
+                int h = Math.Min(180, Math.Max(28, matches.Count * 24 + 4));
+                _noteBankSuggestBox.Size = new Size(Math.Max(220, txtnote.Width), h);
+                _noteBankSuggestBox.Location = new Point(txtnote.Left, txtnote.Top - h - 2);
+                if (_noteBankSuggestBox.Top < 0)
+                    _noteBankSuggestBox.Location = new Point(txtnote.Left, txtnote.Bottom + 2);
+                _noteBankSuggestBox.Visible = true;
+                _noteBankSuggestBox.BringToFront();
+            }
+            catch { }
+        }
+
+        private void ApplyDailyNoteBankSelection()
+        {
+            try
+            {
+                if (_noteBankSuggestBox == null || !_noteBankSuggestBox.Visible || _noteBankSuggestBox.SelectedItem == null)
+                    return;
+                string bank = _noteBankSuggestBox.SelectedItem.ToString();
+                _noteBankSuggesting = true;
+                txtnote.Text = bank;
+                txtnote.SelectionStart = bank.Length;
+                txtnote.SelectionLength = 0;
+                HideDailyNoteBankSuggest();
+                txtnote.Focus();
+            }
+            catch { }
+            finally { _noteBankSuggesting = false; }
+        }
+
+        private void HideDailyNoteBankSuggest()
+        {
+            try
+            {
+                if (_noteBankSuggestBox != null)
+                    _noteBankSuggestBox.Visible = false;
+            }
+            catch { }
+        }
+
         /// <summary>
         /// Tab: Vehicle → Amount → Credit → Note (baaki click se; layout change nahi).
+        /// Amount/Credit KeyDown Note pe jump handle karta hai.
         /// </summary>
         private void ApplyDailyVipTabOrder()
         {
@@ -273,7 +572,7 @@ LIMIT 1",
         {
             try
             {
-                // Vehicle Enter/Tab → seedha Amount
+                // Empty/filled vehicle Enter/Tab → seedha Amount (fast entry)
                 if (txtamount != null)
                 {
                     txtamount.Focus();
@@ -281,6 +580,62 @@ LIMIT 1",
                     return;
                 }
                 if (txtcredit != null) txtcredit.Focus();
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Amount likha → Note; Amount khali → Credit;
+        /// Credit (likha/khali) → Note — Vehicle wrap nahi.
+        /// </summary>
+        private void FocusDailyVipNextFromAmountOrCredit(Control from, bool isTab)
+        {
+            try
+            {
+                if (from == txtamount)
+                {
+                    bool hasAmount = !string.IsNullOrWhiteSpace(
+                        (txtamount.Text ?? "").Replace(",", "").Trim());
+                    if (hasAmount)
+                    {
+                        if (txtnote != null) { txtnote.Focus(); txtnote.Select(); }
+                        return;
+                    }
+                    if (txtcredit != null) { txtcredit.Focus(); txtcredit.Select(); }
+                    return;
+                }
+
+                if (from == txtcredit && txtnote != null)
+                {
+                    txtnote.Focus();
+                    txtnote.Select();
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>Save ke baad: vehicle tha → Vehicle; warna Amount.</summary>
+        private void FocusDailyVipAfterSave(bool hadVehicle)
+        {
+            try
+            {
+                if (hadVehicle && txtVehicle != null)
+                {
+                    txtVehicle.Focus();
+                    txtVehicle.Select();
+                    return;
+                }
+                if (txtamount != null)
+                {
+                    txtamount.Focus();
+                    txtamount.Select();
+                    return;
+                }
+                if (txtVehicle != null)
+                {
+                    txtVehicle.Focus();
+                    txtVehicle.Select();
+                }
             }
             catch { }
         }
@@ -544,6 +899,8 @@ LIMIT 1",
                 }
                 if (idx >= 0 && cbSaleInOut.SelectedIndex != idx)
                     cbSaleInOut.SelectedIndex = idx;
+                else if (idx >= 0)
+                    ApplyFixedCustomerForInOut();
             }
             catch { }
         }
